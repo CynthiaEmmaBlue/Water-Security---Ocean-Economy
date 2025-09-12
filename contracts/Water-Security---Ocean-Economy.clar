@@ -337,3 +337,79 @@
     plastic-credit-balance: (ft-get-balance plastic-credit entity)
   })
 )
+
+(define-constant ERR_INVALID_LISTING (err u408))
+
+(define-map quota-marketplace
+  uint
+  {
+    seller: principal,
+    price: uint,
+    listed-at: uint,
+    active: bool
+  }
+)
+
+(define-read-only (get-marketplace-listing (quota-id uint))
+  (map-get? quota-marketplace quota-id)
+)
+
+(define-public (list-quota-for-sale (quota-id uint) (price uint))
+  (let
+    (
+      (quota (unwrap! (map-get? fishing-quotas quota-id) ERR_INVALID_QUOTA))
+      (current-time stx-liquid-supply)
+    )
+    (asserts! (is-eq tx-sender (get entity quota)) ERR_UNAUTHORIZED)
+    (asserts! (> price u0) ERR_INVALID_AMOUNT)
+    (asserts! (is-eq (get active quota) true) ERR_INVALID_QUOTA)
+    (asserts! (is-none (map-get? quota-marketplace quota-id)) ERR_ALREADY_EXISTS)
+    (map-set quota-marketplace quota-id
+      {
+        seller: tx-sender,
+        price: price,
+        listed-at: current-time,
+        active: true
+      }
+    )
+    (ok true)
+  )
+)
+
+(define-public (buy-quota (quota-id uint))
+  (let
+    (
+      (listing (unwrap! (map-get? quota-marketplace quota-id) ERR_INVALID_LISTING))
+      (quota (unwrap! (map-get? fishing-quotas quota-id) ERR_INVALID_QUOTA))
+      (buyer tx-sender)
+      (price (get price listing))
+      (seller (get seller listing))
+    )
+    (asserts! (is-eq (get active listing) true) ERR_INVALID_LISTING)
+    (asserts! (not (is-eq buyer seller)) ERR_UNAUTHORIZED)
+    (asserts! (>= (ft-get-balance plastic-credit buyer) price) ERR_INSUFFICIENT_BALANCE)
+    (asserts! (is-some (map-get? entity-registrations buyer)) ERR_INVALID_ENTITY)
+    (try! (ft-transfer? plastic-credit price buyer seller))
+    (map-set fishing-quotas quota-id
+      (merge quota {entity: buyer})
+    )
+    (map-set quota-marketplace quota-id
+      (merge listing {active: false})
+    )
+    (ok true)
+  )
+)
+
+(define-public (cancel-quota-listing (quota-id uint))
+  (let
+    (
+      (listing (unwrap! (map-get? quota-marketplace quota-id) ERR_INVALID_LISTING))
+    )
+    (asserts! (is-eq tx-sender (get seller listing)) ERR_UNAUTHORIZED)
+    (asserts! (is-eq (get active listing) true) ERR_INVALID_LISTING)
+    (map-set quota-marketplace quota-id
+      (merge listing {active: false})
+    )
+    (ok true)
+  )
+)
