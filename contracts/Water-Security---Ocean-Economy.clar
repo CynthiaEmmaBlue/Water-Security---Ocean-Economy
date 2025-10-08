@@ -413,3 +413,101 @@
     (ok true)
   )
 )
+
+(define-constant ERR_INVALID_STAKE (err u409))
+(define-constant ERR_STAKE_NOT_FOUND (err u410))
+(define-constant ERR_INSUFFICIENT_STAKE_TIME (err u411))
+
+(define-data-var staking-reward-rate uint u5)
+(define-data-var next-stake-id uint u1)
+
+(define-map plastic-credit-stakes
+  uint
+  {
+    staker: principal,
+    amount: uint,
+    staked-at: uint,
+    duration: uint,
+    claimed: bool
+  }
+)
+
+(define-read-only (get-staking-reward-rate)
+  (var-get staking-reward-rate)
+)
+
+(define-read-only (get-stake-info (stake-id uint))
+  (map-get? plastic-credit-stakes stake-id)
+)
+
+(define-public (stake-plastic-credits (amount uint) (duration uint))
+  (let
+    (
+      (staker tx-sender)
+      (stake-id (var-get next-stake-id))
+      (current-time stx-liquid-supply)
+    )
+    (asserts! (is-some (map-get? entity-registrations staker)) ERR_UNAUTHORIZED)
+    (asserts! (> amount u0) ERR_INVALID_AMOUNT)
+    (asserts! (>= duration u86400) ERR_INVALID_STAKE)
+    (asserts! (>= (ft-get-balance plastic-credit staker) amount) ERR_INSUFFICIENT_BALANCE)
+    (try! (ft-transfer? plastic-credit amount staker (as-contract tx-sender)))
+    (map-set plastic-credit-stakes stake-id
+      {
+        staker: staker,
+        amount: amount,
+        staked-at: current-time,
+        duration: duration,
+        claimed: false
+      }
+    )
+    (var-set next-stake-id (+ stake-id u1))
+    (ok stake-id)
+  )
+)
+
+(define-public (unstake-plastic-credits (stake-id uint))
+  (let
+    (
+      (stake (unwrap! (map-get? plastic-credit-stakes stake-id) ERR_STAKE_NOT_FOUND))
+      (staker tx-sender)
+      (current-time stx-liquid-supply)
+      (stake-end (+ (get staked-at stake) (get duration stake)))
+    )
+    (asserts! (is-eq staker (get staker stake)) ERR_UNAUTHORIZED)
+    (asserts! (>= current-time stake-end) ERR_INSUFFICIENT_STAKE_TIME)
+    (asserts! (is-eq (get claimed stake) false) ERR_INVALID_STAKE)
+    (try! (as-contract (ft-transfer? plastic-credit (get amount stake) tx-sender staker)))
+    (map-set plastic-credit-stakes stake-id
+      (merge stake {claimed: true})
+    )
+    (ok true)
+  )
+)
+
+(define-public (claim-staking-rewards (stake-id uint))
+  (let
+    (
+      (stake (unwrap! (map-get? plastic-credit-stakes stake-id) ERR_STAKE_NOT_FOUND))
+      (staker tx-sender)
+      (current-time stx-liquid-supply)
+      (stake-end (+ (get staked-at stake) (get duration stake)))
+      (reward-amount (/ (* (get amount stake) (var-get staking-reward-rate) (get duration stake)) u31536000))
+    )
+    (asserts! (is-eq staker (get staker stake)) ERR_UNAUTHORIZED)
+    (asserts! (>= current-time stake-end) ERR_INSUFFICIENT_STAKE_TIME)
+    (asserts! (is-eq (get claimed stake) false) ERR_INVALID_STAKE)
+    (try! (ft-mint? plastic-credit reward-amount staker))
+    (var-set total-plastic-credits (+ (var-get total-plastic-credits) reward-amount))
+    (let
+      (
+        (current-credits (get-entity-plastic-credits staker))
+      )
+      (map-set entity-plastic-credits staker (+ current-credits reward-amount))
+    )
+    (map-set plastic-credit-stakes stake-id
+      (merge stake {claimed: true})
+    )
+    (ok reward-amount)
+  )
+)
