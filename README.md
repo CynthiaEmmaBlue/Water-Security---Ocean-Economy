@@ -147,4 +147,35 @@ This enhancement transforms passive credit holding into an active conservation s
 
 ---
 
+---
+
+## 💧 Water Usage Limits
+
+- **Set Usage Limits** 📏 - Establish maximum water consumption thresholds for entities over defined time periods
+- **Enforce Compliance** ⚖️ - Automatically prevent usage that exceeds allocated limits during active periods
+- **Period-Based Tracking** 📅 - Monitor and control water usage within specific seasonal or regulatory timeframes
+- **Smart Validation** 🧠 - Integrated limit checking with existing water logging functionality
+
+### Set Water Usage Limit
+```clarity
+(contract-call? .water-security-ocean-economy set-water-usage-limit 'SP1234... u50000 u1000000 u2000000)
+```
+
+### Check and Log Water Usage with Limits
+```clarity
+(contract-call? .water-security-ocean-economy check-and-log-water-usage u1000 "irrigation" "California")
+```
+
+### Deactivate Usage Limit
+```clarity
+(contract-call? .water-security-ocean-economy deactivate-water-usage-limit u1)
+```
+
+## 📖 Additional Read Functions
+
+- `get-water-usage-limit` - Get limit details for a specific limit ID
+
+---
+
+🌍 *Building a sustainable future through blockchain transparency*
 🌍 *Building a sustainable future through blockchain transparency*

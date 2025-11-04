@@ -417,9 +417,12 @@
 (define-constant ERR_INVALID_STAKE (err u409))
 (define-constant ERR_STAKE_NOT_FOUND (err u410))
 (define-constant ERR_INSUFFICIENT_STAKE_TIME (err u411))
+(define-constant ERR_USAGE_LIMIT_EXCEEDED (err u412))
+(define-constant ERR_INVALID_LIMIT (err u413))
 
 (define-data-var staking-reward-rate uint u5)
 (define-data-var next-stake-id uint u1)
+(define-data-var next-limit-id uint u1)
 
 (define-map plastic-credit-stakes
   uint
@@ -432,12 +435,27 @@
   }
 )
 
+(define-map water-usage-limits
+  uint
+  {
+    entity: principal,
+    limit-amount: uint,
+    period-start: uint,
+    period-end: uint,
+    active: bool
+  }
+)
+
 (define-read-only (get-staking-reward-rate)
   (var-get staking-reward-rate)
 )
 
 (define-read-only (get-stake-info (stake-id uint))
   (map-get? plastic-credit-stakes stake-id)
+)
+
+(define-read-only (get-water-usage-limit (limit-id uint))
+  (map-get? water-usage-limits limit-id)
 )
 
 (define-public (stake-plastic-credits (amount uint) (duration uint))
@@ -509,5 +527,138 @@
       (merge stake {claimed: true})
     )
     (ok reward-amount)
+  )
+)
+
+(define-public (set-water-usage-limit (entity principal) (limit-amount uint) (period-start uint) (period-end uint))
+  (let
+    (
+      (limit-id (var-get next-limit-id))
+      (current-time stx-liquid-supply)
+    )
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_UNAUTHORIZED)
+    (asserts! (is-some (map-get? entity-registrations entity)) ERR_INVALID_ENTITY)
+    (asserts! (> limit-amount u0) ERR_INVALID_LIMIT)
+    (asserts! (> period-end period-start) ERR_INVALID_LIMIT)
+    (asserts! (>= period-start current-time) ERR_INVALID_LIMIT)
+    (map-set water-usage-limits limit-id
+      {
+        entity: entity,
+        limit-amount: limit-amount,
+        period-start: period-start,
+        period-end: period-end,
+        active: true
+      }
+    )
+    (var-set next-limit-id (+ limit-id u1))
+    (ok limit-id)
+  )
+)
+
+(define-public (check-and-log-water-usage (amount uint) (usage-type (string-ascii 20)) (location (string-ascii 50)))
+  (let
+    (
+      (entity tx-sender)
+      (usage-id (var-get next-usage-id))
+      (current-time stx-liquid-supply)
+      (current-usage (get-entity-water-usage entity))
+      (limit-id (find-entity-limit entity current-time))
+      (limit (unwrap! (map-get? water-usage-limits limit-id) ERR_INVALID_LIMIT))
+      (period-usage-state (get-period-usage entity (get period-start limit) (get period-end limit)))
+      (period-usage (get accumulator period-usage-state))
+    )
+    (asserts! (is-some (map-get? entity-registrations entity)) ERR_UNAUTHORIZED)
+    (asserts! (> amount u0) ERR_INVALID_AMOUNT)
+    (asserts! (> (len usage-type) u0) ERR_INVALID_ENTITY)
+    (asserts! (> limit-id u0) ERR_INVALID_LIMIT)
+    (asserts! (is-eq (get active limit) true) ERR_INVALID_LIMIT)
+    (asserts! (>= current-time (get period-start limit)) ERR_INVALID_LIMIT)
+    (asserts! (<= current-time (get period-end limit)) ERR_INVALID_LIMIT)
+    (asserts! (<= (+ period-usage amount) (get limit-amount limit)) ERR_USAGE_LIMIT_EXCEEDED)
+    (map-set water-usage-logs usage-id
+      {
+        entity: entity,
+        amount: amount,
+        usage-type: usage-type,
+        timestamp: current-time,
+        location: location,
+        verified: false
+      }
+    )
+    (map-set entity-total-water-usage entity (+ current-usage amount))
+    (var-set next-usage-id (+ usage-id u1))
+    (ok usage-id)
+  )
+)
+
+(define-private (find-entity-limit (entity principal) (current-time uint))
+  (let
+    (
+      (limit-ids (list u1 u2 u3 u4 u5 u6 u7 u8 u9 u10))
+    )
+    (fold find-active-limit limit-ids u0)
+  )
+)
+
+(define-private (find-active-limit (limit-id uint) (accumulator uint))
+  (if (> accumulator u0)
+    accumulator
+    (if (is-entity-limit-active limit-id)
+      limit-id
+      accumulator
+    )
+  )
+)
+
+(define-private (is-entity-limit-active (limit-id uint))
+  (match (map-get? water-usage-limits limit-id)
+    limit (and
+      (is-eq (get entity limit) tx-sender)
+      (is-eq (get active limit) true)
+      (let ((current-time stx-liquid-supply))
+        (and
+          (>= current-time (get period-start limit))
+          (<= current-time (get period-end limit))
+        )
+      )
+    )
+    false
+  )
+)
+
+(define-private (get-period-usage (entity principal) (start-time uint) (end-time uint))
+  (let
+    (
+      (usage-ids (list u1 u2 u3 u4 u5 u6 u7 u8 u9 u10))
+    )
+    (fold accumulate-period-usage usage-ids {accumulator: u0, entity: entity, start-time: start-time, end-time: end-time})
+  )
+)
+
+(define-private (accumulate-period-usage (usage-id uint) (state {accumulator: uint, entity: principal, start-time: uint, end-time: uint}))
+  (match (map-get? water-usage-logs usage-id)
+    usage-log (if (and
+      (is-eq (get entity usage-log) (get entity state))
+      (>= (get timestamp usage-log) (get start-time state))
+      (<= (get timestamp usage-log) (get end-time state))
+    )
+      {accumulator: (+ (get accumulator state) (get amount usage-log)), entity: (get entity state), start-time: (get start-time state), end-time: (get end-time state)}
+      state
+    )
+    state
+  )
+)
+
+(define-public (deactivate-water-usage-limit (limit-id uint))
+  (let
+    (
+      (limit (unwrap! (map-get? water-usage-limits limit-id) ERR_INVALID_LIMIT))
+    )
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_UNAUTHORIZED)
+    (asserts! (is-eq (get active limit) true) ERR_INVALID_LIMIT)
+    (map-set water-usage-limits limit-id
+      (merge limit {active: false})
+    )
+    (ok true)
   )
 )
