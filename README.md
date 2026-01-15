@@ -177,5 +177,28 @@ This enhancement transforms passive credit holding into an active conservation s
 
 ---
 
+## ♻️ Plastic Collection Reporting and Rewards
+
+- **Report Collections** 📝 - Entities can submit reports of plastic collected during cleanup activities
+- **Verification Process** ✅ - Contract owner verifies reports to ensure authenticity
+- **Reward Minting** 🏆 - Verified collections earn additional plastic credits as incentives
+- **Environmental Incentives** 🌱 - Boosts participation in ocean cleanup efforts through tangible rewards
+
+### Report Plastic Collection
+```clarity
+(contract-call? .water-security-ocean-economy report-plastic-collection u500 "Pacific Beach")
+```
+
+### Verify and Reward Collection
+```clarity
+(contract-call? .water-security-ocean-economy verify-plastic-collection u1 u50)
+```
+
+## 📖 Additional Read Functions
+
+- `get-plastic-collection-report` - Get details of a specific collection report
+
+---
+
 🌍 *Building a sustainable future through blockchain transparency*
 🌍 *Building a sustainable future through blockchain transparency*

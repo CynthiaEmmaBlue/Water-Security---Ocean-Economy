@@ -419,10 +419,13 @@
 (define-constant ERR_INSUFFICIENT_STAKE_TIME (err u411))
 (define-constant ERR_USAGE_LIMIT_EXCEEDED (err u412))
 (define-constant ERR_INVALID_LIMIT (err u413))
+(define-constant ERR_INVALID_COLLECTION (err u414))
+(define-constant ERR_COLLECTION_ALREADY_VERIFIED (err u415))
 
 (define-data-var staking-reward-rate uint u5)
 (define-data-var next-stake-id uint u1)
 (define-data-var next-limit-id uint u1)
+(define-data-var next-collection-id uint u1)
 
 (define-map plastic-credit-stakes
   uint
@@ -446,6 +449,18 @@
   }
 )
 
+(define-map plastic-collection-reports
+  uint
+  {
+    entity: principal,
+    amount: uint,
+    location: (string-ascii 50),
+    reported-at: uint,
+    verified: bool,
+    reward-amount: uint
+  }
+)
+
 (define-read-only (get-staking-reward-rate)
   (var-get staking-reward-rate)
 )
@@ -456,6 +471,10 @@
 
 (define-read-only (get-water-usage-limit (limit-id uint))
   (map-get? water-usage-limits limit-id)
+)
+
+(define-read-only (get-plastic-collection-report (collection-id uint))
+  (map-get? plastic-collection-reports collection-id)
 )
 
 (define-public (stake-plastic-credits (amount uint) (duration uint))
@@ -658,6 +677,55 @@
     (asserts! (is-eq (get active limit) true) ERR_INVALID_LIMIT)
     (map-set water-usage-limits limit-id
       (merge limit {active: false})
+    )
+    (ok true)
+  )
+)
+
+(define-public (report-plastic-collection (amount uint) (location (string-ascii 50)))
+  (let
+    (
+      (entity tx-sender)
+      (collection-id (var-get next-collection-id))
+      (current-time stx-liquid-supply)
+    )
+    (asserts! (is-some (map-get? entity-registrations entity)) ERR_UNAUTHORIZED)
+    (asserts! (> amount u0) ERR_INVALID_COLLECTION)
+    (asserts! (> (len location) u0) ERR_INVALID_COLLECTION)
+    (map-set plastic-collection-reports collection-id
+      {
+        entity: entity,
+        amount: amount,
+        location: location,
+        reported-at: current-time,
+        verified: false,
+        reward-amount: u0
+      }
+    )
+    (var-set next-collection-id (+ collection-id u1))
+    (ok collection-id)
+  )
+)
+
+(define-public (verify-plastic-collection (collection-id uint) (reward-amount uint))
+  (let
+    (
+      (report (unwrap! (map-get? plastic-collection-reports collection-id) ERR_INVALID_COLLECTION))
+      (entity (get entity report))
+    )
+    (asserts! (is-eq tx-sender CONTRACT_OWNER) ERR_UNAUTHORIZED)
+    (asserts! (is-eq (get verified report) false) ERR_COLLECTION_ALREADY_VERIFIED)
+    (asserts! (> reward-amount u0) ERR_INVALID_AMOUNT)
+    (try! (ft-mint? plastic-credit reward-amount entity))
+    (var-set total-plastic-credits (+ (var-get total-plastic-credits) reward-amount))
+    (let
+      (
+        (current-credits (get-entity-plastic-credits entity))
+      )
+      (map-set entity-plastic-credits entity (+ current-credits reward-amount))
+    )
+    (map-set plastic-collection-reports collection-id
+      (merge report {verified: true, reward-amount: reward-amount})
     )
     (ok true)
   )
